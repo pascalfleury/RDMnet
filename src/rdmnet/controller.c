@@ -1406,14 +1406,10 @@ void handle_generic_label_query(char*                   label,
   else if (rdm_header->command_class == kRdmCCSetCommand)
   {
     // Whether the label is settable is handled before this function is called.
-    label[data_len] = '\0';
-    if ((data_len > 0) && RDMNET_ASSERT_VERIFY(data))
-    {
-      if (data_len < CONTROLLER_RDM_LABEL_BUF_LENGTH)
-        memcpy(label, data, data_len);
-      else
-        rdmnet_safe_strncpy(label, (const char*)data, CONTROLLER_RDM_LABEL_BUF_LENGTH);
-    }
+    size_t label_len = data_len < CONTROLLER_RDM_LABEL_BUF_LENGTH ? data_len : CONTROLLER_RDM_LABEL_BUF_LENGTH - 1;
+    if ((label_len > 0) && RDMNET_ASSERT_VERIFY(data))
+      memcpy(label, data, label_len);
+    label[label_len] = '\0';
 
     RDMNET_SYNC_SEND_RDM_ACK(response, 0);
   }

@@ -35,6 +35,10 @@
 static size_t            locate_tcp_preamble(RCMsgBuf* msg_buf);
 static size_t            consume_bad_block(PduBlockState* block, size_t data_len, rc_parse_result_t* parse_res);
 static rc_parse_result_t check_for_full_parse(rc_parse_result_t prev_res, PduBlockState* block);
+static rc_parse_result_t finish_short_block(rc_parse_result_t prev_res,
+                                            bool              have_block,
+                                            PduBlockState*    block,
+                                            size_t*           bytes_parsed);
 
 // The parse functions are organized by protocol layer, and each one gets a subset of the overall
 // state structure.
@@ -132,6 +136,7 @@ void rc_msg_buf_init(RCMsgBuf* msg_buf)
 
   msg_buf->cur_data_size = 0;
   msg_buf->have_preamble = false;
+  memset(&msg_buf->msg, 0, sizeof(msg_buf->msg));
 }
 
 etcpal_error_t rc_msg_buf_recv(RCMsgBuf* msg_buf, etcpal_socket_t socket)
@@ -198,7 +203,7 @@ etcpal_error_t rc_msg_buf_parse_data(RCMsgBuf* msg_buf)
     }
     if (msg_buf->have_preamble)
     {
-      rc_parse_result_t parse_res;
+      rc_parse_result_t parse_res = kRCParseResNoData;
       consumed = parse_rlp_block(&msg_buf->rlp_state, msg_buf->buf, msg_buf->cur_data_size, &msg_buf->msg, &parse_res);
       switch (parse_res)
       {
@@ -216,6 +221,10 @@ etcpal_error_t rc_msg_buf_parse_data(RCMsgBuf* msg_buf)
           res = kEtcPalErrNoData;
           break;
       }
+
+      // Nobody gets what was parsed before the error.
+      if (res == kEtcPalErrProtocol)
+        rc_free_message_resources(&msg_buf->msg);
     }
 
     if (consumed > 0)
@@ -239,6 +248,8 @@ void initialize_rdmnet_message(RlpState* rlpstate, RdmnetMessage* msg, size_t pd
 {
   if (!RDMNET_ASSERT_VERIFY(rlpstate) || !RDMNET_ASSERT_VERIFY(msg))
     return;
+
+  memset(&msg->data, 0, sizeof(msg->data));
 
   switch (msg->vector)
   {
@@ -294,7 +305,7 @@ size_t parse_rlp_block(RlpState*          rlpstate,
 
         // If this PDU indicates a length that takes it past the end of the block size from the
         // preamble, it is an error.
-        if (rlpstate->block.size_parsed + rlp.data_len <= rlpstate->block.block_size)
+        if (rlp.data_len <= rlpstate->block.block_size - rlpstate->block.size_parsed)
         {
           // Fill in the root layer data in the overall RdmnetMessage struct.
           msg->vector = rlp.vector;
@@ -318,29 +329,33 @@ size_t parse_rlp_block(RlpState*          rlpstate,
     if (parse_err)
     {
       // Parse error in the root layer header. We cannot keep parsing this block.
-      bytes_parsed += consume_bad_block(&rlpstate->block, data_len, &res);
+      bytes_parsed += consume_bad_block(&rlpstate->block, data_len - bytes_parsed, &res);
       RDMNET_LOG_WARNING("Protocol error encountered while parsing Root Layer PDU header.");
     }
   }
   if (rlpstate->block.parsed_header)
   {
     size_t next_layer_bytes_parsed;
+    // Nothing in this block may read past its end.
+    size_t     block_left = rlpstate->block.block_size - rlpstate->block.size_parsed;
+    const bool have_block = (data_len - bytes_parsed >= block_left);
+    size_t     remaining_len = have_block ? block_left : data_len - bytes_parsed;
     switch (msg->vector)
     {
       case ACN_VECTOR_ROOT_BROKER:
-        next_layer_bytes_parsed = parse_broker_block(&rlpstate->data.broker, &data[bytes_parsed],
-                                                     data_len - bytes_parsed, RDMNET_GET_BROKER_MSG(msg), &res);
+        next_layer_bytes_parsed = parse_broker_block(&rlpstate->data.broker, &data[bytes_parsed], remaining_len,
+                                                     RDMNET_GET_BROKER_MSG(msg), &res);
         break;
       case ACN_VECTOR_ROOT_RPT:
-        next_layer_bytes_parsed = parse_rpt_block(&rlpstate->data.rpt, &data[bytes_parsed], data_len - bytes_parsed,
-                                                  RDMNET_GET_RPT_MSG(msg), &res);
+        next_layer_bytes_parsed =
+            parse_rpt_block(&rlpstate->data.rpt, &data[bytes_parsed], remaining_len, RDMNET_GET_RPT_MSG(msg), &res);
         break;
       default:
-        next_layer_bytes_parsed = consume_bad_block(&rlpstate->data.unknown, data_len - bytes_parsed, &res);
+        next_layer_bytes_parsed = consume_bad_block(&rlpstate->data.unknown, remaining_len, &res);
         break;
     }
 
-    if (!RDMNET_ASSERT_VERIFY(next_layer_bytes_parsed <= (data_len - bytes_parsed)) ||
+    if (!RDMNET_ASSERT_VERIFY(next_layer_bytes_parsed <= remaining_len) ||
         !RDMNET_ASSERT_VERIFY(rlpstate->block.size_parsed + next_layer_bytes_parsed <= rlpstate->block.block_size))
     {
       return 0;
@@ -348,6 +363,7 @@ size_t parse_rlp_block(RlpState*          rlpstate,
 
     rlpstate->block.size_parsed += next_layer_bytes_parsed;
     bytes_parsed += next_layer_bytes_parsed;
+    res = finish_short_block(res, have_block, &rlpstate->block, &bytes_parsed);
     res = check_for_full_parse(res, &rlpstate->block);
   }
   *result = res;
@@ -544,7 +560,10 @@ size_t parse_broker_block(BrokerState*       bstate,
   if (bstate->block.parsed_header)
   {
     size_t next_layer_bytes_parsed = 0;
-    size_t remaining_len = data_len - bytes_parsed;
+    // Nothing in this block may read past its end.
+    size_t     block_left = bstate->block.block_size - bstate->block.size_parsed;
+    const bool have_block = (data_len - bytes_parsed >= block_left);
+    size_t     remaining_len = have_block ? block_left : data_len - bytes_parsed;
     switch (bmsg->vector)
     {
       case VECTOR_BROKER_CONNECT: {
@@ -693,6 +712,7 @@ size_t parse_broker_block(BrokerState*       bstate,
 
     bstate->block.size_parsed += next_layer_bytes_parsed;
     bytes_parsed += next_layer_bytes_parsed;
+    res = finish_short_block(res, have_block, &bstate->block, &bytes_parsed);
     res = check_for_full_parse(res, &bstate->block);
   }
   *result = res;
@@ -835,6 +855,12 @@ size_t parse_single_client_entry(ClientEntryState*  cstate,
     {
       // Parse the Client Entry header
       size_t cli_entry_pdu_len = GET_LENGTH_FROM_CENTRY_HEADER(data);
+      if (cli_entry_pdu_len < CLIENT_ENTRY_HEADER_SIZE)
+      {
+        // The entry ends before its data starts.
+        *result = kRCParseResFullBlockProtErr;
+        return CLIENT_ENTRY_HEADER_SIZE;
+      }
       cstate->client_protocol = GET_CLIENT_PROTOCOL_FROM_CENTRY_HEADER(data);
       bytes_parsed += CLIENT_ENTRY_HEADER_SIZE;
       INIT_PDU_BLOCK_STATE(&cstate->entry_data, cli_entry_pdu_len - CLIENT_ENTRY_HEADER_SIZE);
@@ -941,7 +967,11 @@ size_t parse_client_list(ClientListState*   clstate,
       if (!RDMNET_ASSERT_VERIFY(rclist))
         return 0;
 
-      bytes_parsed += parse_rpt_client_list(clstate, data, data_len, rclist, &res);
+      // Nothing in this list may read past its end.
+      size_t     block_left = clstate->block.block_size - clstate->block.size_parsed;
+      const bool have_block = (data_len >= block_left);
+      bytes_parsed += parse_rpt_client_list(clstate, data, have_block ? block_left : data_len, rclist, &res);
+      res = finish_short_block(res, have_block, &clstate->block, &bytes_parsed);
     }
     else if (clist->client_protocol == kClientProtocolEPT)
     {
@@ -988,7 +1018,7 @@ size_t parse_rpt_client_list(ClientListState*     clstate,
         {
           RDMNET_LOG_WARNING("Dropping invalid Client List - first entry was RPT, but also contains client protocol %d",
                              GET_CLIENT_PROTOCOL_FROM_CENTRY_HEADER(cur_data_ptr));
-          bytes_parsed += consume_bad_block(&clstate->block, data_len, &res);
+          bytes_parsed += consume_bad_block(&clstate->block, remaining_len, &res);
           break;
         }
 
@@ -1438,7 +1468,10 @@ size_t parse_rpt_block(RptState*          rstate,
   if (rstate->block.parsed_header)
   {
     size_t next_layer_bytes_parsed;
-    size_t remaining_len = data_len - bytes_parsed;
+    // Nothing in this block may read past its end.
+    size_t     block_left = rstate->block.block_size - rstate->block.size_parsed;
+    const bool have_block = (data_len - bytes_parsed >= block_left);
+    size_t     remaining_len = have_block ? block_left : data_len - bytes_parsed;
     switch (rmsg->vector)
     {
       case VECTOR_RPT_REQUEST:
@@ -1473,6 +1506,7 @@ size_t parse_rpt_block(RptState*          rstate,
 
     rstate->block.size_parsed += next_layer_bytes_parsed;
     bytes_parsed += next_layer_bytes_parsed;
+    res = finish_short_block(res, have_block, &rstate->block, &bytes_parsed);
     res = check_for_full_parse(res, &rstate->block);
   }
   *result = res;
@@ -1491,8 +1525,12 @@ size_t parse_rdm_list(RdmListState*      rlstate,
   rc_parse_result_t res = kRCParseResNoData;
   size_t            bytes_parsed = 0;
 
-  if (!rlstate->parsed_request_notif_header && (data_len >= REQUEST_NOTIF_PDU_HEADER_SIZE) &&
-      RDMNET_ASSERT_VERIFY(data))
+  if (rlstate->block.consuming_bad_block)
+  {
+    bytes_parsed += consume_bad_block(&rlstate->block, data_len, &res);
+  }
+  else if (!rlstate->parsed_request_notif_header && (data_len >= REQUEST_NOTIF_PDU_HEADER_SIZE) &&
+           RDMNET_ASSERT_VERIFY(data))
   {
     const uint8_t* cur_ptr = data;
     size_t         pdu_len = ACN_PDU_LENGTH(cur_ptr);
@@ -1530,9 +1568,11 @@ size_t parse_rdm_list(RdmListState*      rlstate,
           const uint8_t* cur_ptr = &data[bytes_parsed];
           size_t         rdm_cmd_pdu_len = ACN_PDU_LENGTH(cur_ptr);
 
-          if (rdm_cmd_pdu_len > rlstate->block.block_size || rdm_cmd_pdu_len > RDM_CMD_PDU_MAX_SIZE)
+          if (rdm_cmd_pdu_len < RDM_CMD_PDU_MIN_SIZE || rdm_cmd_pdu_len > RDM_CMD_PDU_MAX_SIZE ||
+              rdm_cmd_pdu_len > rlstate->block.block_size - rlstate->block.size_parsed)
           {
             bytes_parsed += consume_bad_block(&rlstate->block, remaining_len, &res);
+            break;
           }
           else if (remaining_len >= rdm_cmd_pdu_len)
           {
@@ -1647,7 +1687,7 @@ size_t parse_rpt_status(RptStatusState*    rsstate,
       RDMNET_LOG_WARNING("Protocol error encountered while parsing RPT Status PDU header.");
     }
   }
-  if (rsstate->block.parsed_header)
+  if (rsstate->block.parsed_header && !rsstate->block.consuming_bad_block)
   {
     size_t remaining_len = data_len - bytes_parsed;
     switch (smsg->status_code)
@@ -1795,4 +1835,19 @@ rc_parse_result_t check_for_full_parse(rc_parse_result_t prev_res, PduBlockState
       break;
   }
   return res;
+}
+
+// When all of a block has arrived and still more is missing, the lengths inside it are wrong. Skip the rest of it, or
+// the bytes of the next message would be taken for the missing ones.
+rc_parse_result_t finish_short_block(rc_parse_result_t prev_res,
+                                     bool              have_block,
+                                     PduBlockState*    block,
+                                     size_t*           bytes_parsed)
+{
+  if (!have_block || prev_res != kRCParseResNoData)
+    return prev_res;
+
+  *bytes_parsed += block->block_size - block->size_parsed;
+  block->size_parsed = block->block_size;
+  return kRCParseResFullBlockProtErr;
 }

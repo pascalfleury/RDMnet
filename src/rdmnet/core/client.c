@@ -1428,7 +1428,7 @@ bool parse_rpt_notification(const RCClientScope* scope, const RptMessage* rmsg, 
       break;
   }
 
-  if (good_parse)
+  if (good_parse && !first_msg)  // There has to be a response, not only the command
   {
     // Fill in the rest of the info
     resp->rdmnet_source_uid = rmsg->header.source_uid;
@@ -1697,10 +1697,8 @@ void handle_tcp_comms_status(RCClient* client, const RdmnetRdmCommand* cmd, Rdmn
   }
   else if (cmd_header->command_class == kRdmCCSetCommand)
   {
-    if (!RDMNET_ASSERT_VERIFY(cmd->data))
-      return;
-
-    if (cmd->data_len != E133_SCOPE_STRING_PADDED_LENGTH || cmd->data[E133_SCOPE_STRING_PADDED_LENGTH - 1] != 0)
+    if (!cmd->data || cmd->data_len != E133_SCOPE_STRING_PADDED_LENGTH ||
+        cmd->data[E133_SCOPE_STRING_PADDED_LENGTH - 1] != 0)
     {
       RDMNET_SYNC_SEND_RDM_NACK(resp, kRdmNRFormatError);
       return;

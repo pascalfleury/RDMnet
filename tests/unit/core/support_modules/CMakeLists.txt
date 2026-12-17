@@ -5,6 +5,7 @@ rdmnet_add_unit_test(test_rdmnet_core_support_modules
   test_broker_prot.cpp
   test_mcast.cpp
   test_msg_buf.cpp
+  test_msg_buf_malformed.cpp
   test_rpt_prot.cpp
   main.cpp
 

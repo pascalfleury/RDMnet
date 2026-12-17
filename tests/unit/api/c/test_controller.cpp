@@ -20,6 +20,7 @@
 #include "rdmnet/controller.h"
 
 #include <string>
+#include <vector>
 #include "etcpal/cpp/uuid.h"
 #include "rdmnet_mock/core/common.h"
 #include "rdmnet_mock/core/client.h"
@@ -157,4 +158,50 @@ TEST_F(TestControllerApi, CreateRegistersClientCorrectly)
 
   rdmnet_controller_t handle;
   EXPECT_EQ(rdmnet_controller_create(&config, &handle), kEtcPalErrOk);
+}
+
+// A settable device label longer than the controller's label buffer is cut to fit, and writes
+// nothing past the buffer: the label stays settable.
+TEST_F(TestControllerApi, CutsADeviceLabelThatIsTooLong)
+{
+  static RCClient* client = nullptr;
+  rc_rpt_client_register_fake.custom_fake = [](RCClient* registered, bool) {
+    client = registered;
+    return kEtcPalErrOk;
+  };
+
+  config.rdm_data = rdm_data_;
+  rdmnet_controller_t handle;
+  ASSERT_EQ(rdmnet_controller_create(&config, &handle), kEtcPalErrOk);
+  ASSERT_NE(client, nullptr);
+
+  const auto set_label = [](const std::string& label) {
+    RptClientMessage msg{};
+    msg.type = kRptClientMsgRdmCmd;
+    msg.payload.cmd.rdm_header.command_class = kRdmCCSetCommand;
+    msg.payload.cmd.rdm_header.param_id = E120_DEVICE_LABEL;
+    msg.payload.cmd.data = reinterpret_cast<const uint8_t*>(label.data());
+    msg.payload.cmd.data_len = static_cast<uint8_t>(label.size());
+
+    RdmnetSyncRdmResponse response{};
+    bool                  use_internal_buf = false;
+    RC_RPT_CLIENT_DATA(client)->callbacks.rpt_msg_received(client, 1, &msg, &response, &use_internal_buf);
+    return response.response_action;
+  };
+
+  EXPECT_EQ(set_label(std::string(33, 'x')), kRdmnetRdmResponseActionSendAck);
+  EXPECT_EQ(set_label("New Label"), kRdmnetRdmResponseActionSendAck);
+
+  static std::vector<uint8_t> label_buf(64);
+  rc_client_get_internal_response_buf_fake.custom_fake = [](size_t) { return label_buf.data(); };
+  RptClientMessage get{};
+  get.type = kRptClientMsgRdmCmd;
+  get.payload.cmd.rdm_header.command_class = kRdmCCGetCommand;
+  get.payload.cmd.rdm_header.param_id = E120_DEVICE_LABEL;
+  RdmnetSyncRdmResponse response{};
+  bool                  use_internal_buf = false;
+  RC_RPT_CLIENT_DATA(client)->callbacks.rpt_msg_received(client, 1, &get, &response, &use_internal_buf);
+  ASSERT_EQ(response.response_action, kRdmnetRdmResponseActionSendAck);
+  EXPECT_EQ(std::string(reinterpret_cast<const char*>(label_buf.data()), response.response_data.response_data_len),
+            "New Label");
 }
