@@ -988,7 +988,7 @@ size_t parse_rpt_client_list(ClientListState*     clstate,
         {
           RDMNET_LOG_WARNING("Dropping invalid Client List - first entry was RPT, but also contains client protocol %d",
                              GET_CLIENT_PROTOCOL_FROM_CENTRY_HEADER(cur_data_ptr));
-          bytes_parsed += consume_bad_block(&clstate->block, data_len, &res);
+          bytes_parsed += consume_bad_block(&clstate->block, remaining_len, &res);
           break;
         }
 

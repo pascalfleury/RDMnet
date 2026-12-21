@@ -372,3 +372,13 @@ TEST_F(TestMsgBufMalformed, SkipsRptStatusWithLongStringArrivingInPieces)
   const Bytes rest(packet.end() - 10, packet.end());
   EXPECT_EQ(CountMessages(buf_, {first, rest, kBrokerNull}), 1u);
 }
+
+TEST_F(TestMsgBufMalformed, SkipsMixedClientListArrivingInPieces)
+{
+  const Bytes entries =
+      Pdu(46, {0, 0, 0, kClientProtocolRPT}) + Bytes(39) + Pdu(46, {0, 0, 0, kClientProtocolEPT}) + Bytes(39);
+  const Bytes packet = BrokerPacket(VECTOR_BROKER_CLIENT_ADD, entries);
+  const Bytes first(packet.begin(), packet.end() - 10);
+  const Bytes rest(packet.end() - 10, packet.end());
+  EXPECT_EQ(CountMessages(buf_, {first, rest, kBrokerNull}), 1u);
+}
