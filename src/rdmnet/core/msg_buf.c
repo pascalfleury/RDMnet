@@ -835,20 +835,18 @@ size_t parse_single_client_entry(ClientEntryState*  cstate,
     {
       // Parse the Client Entry header
       size_t cli_entry_pdu_len = GET_LENGTH_FROM_CENTRY_HEADER(data);
+      if (cli_entry_pdu_len < CLIENT_ENTRY_HEADER_SIZE || cli_entry_pdu_len > cstate->enclosing_block_size)
+      {
+        *result = kRCParseResFullBlockProtErr;
+        return 0;
+      }
       cstate->client_protocol = GET_CLIENT_PROTOCOL_FROM_CENTRY_HEADER(data);
       bytes_parsed += CLIENT_ENTRY_HEADER_SIZE;
       INIT_PDU_BLOCK_STATE(&cstate->entry_data, cli_entry_pdu_len - CLIENT_ENTRY_HEADER_SIZE);
-      if (cli_entry_pdu_len > cstate->enclosing_block_size)
-      {
-        bytes_parsed += consume_bad_block(&cstate->entry_data, data_len - bytes_parsed, &res);
-      }
+      if (cstate->client_protocol == kClientProtocolRPT)
+        COPY_CID_FROM_CENTRY_HEADER(data, &entry->rpt.cid);
       else
-      {
-        if (cstate->client_protocol == kClientProtocolRPT)
-          COPY_CID_FROM_CENTRY_HEADER(data, &entry->rpt.cid);
-        else
-          COPY_CID_FROM_CENTRY_HEADER(data, &entry->ept.cid);
-      }
+        COPY_CID_FROM_CENTRY_HEADER(data, &entry->ept.cid);
     }
     // Else return no data
   }
@@ -996,7 +994,7 @@ size_t parse_rpt_client_list(ClientListState*     clstate,
         if (next_entry)
         {
           clstate->block.parsed_header = true;
-          INIT_CLIENT_ENTRY_STATE(&clstate->entry, clstate->block.block_size);
+          INIT_CLIENT_ENTRY_STATE(&clstate->entry, clstate->block.block_size - clstate->block.size_parsed);
         }
         else
         {

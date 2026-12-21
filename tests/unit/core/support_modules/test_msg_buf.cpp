@@ -38,6 +38,7 @@
 #include "etcpal_mock/socket.h"
 #include "gtest/gtest.h"
 #include "rdmnet/core/message.h"
+#include "rdmnet/core/broker_prot.h"
 #include "rdmnet/core/msg_buf.h"
 #include "test_file_manifest.h"
 #include "load_test_data.h"
@@ -365,4 +366,30 @@ TEST_F(TestMsgBufMalformed, RejectsRdmCommandPduLongerThanTheRestOfItsList)
   const Bytes commands = Pdu(29, Bytes(26)) + Pdu(30, Bytes(26));
   const Bytes list = Pdu(7 + commands.size(), {0, 0, 0, VECTOR_NOTIFICATION_RDM_CMD}) + commands;
   EXPECT_EQ(CountMessages(buf_, {RptPacket(VECTOR_RPT_NOTIFICATION, list) + kBrokerNull}), 1u);
+}
+
+TEST_F(TestMsgBufMalformed, RejectsClientEntryShorterThanItsHeader)
+{
+  const Bytes entry = Pdu(1, {0, 0, 0, kClientProtocolRPT}) + Bytes(39);
+  EXPECT_EQ(CountMessages(buf_, {BrokerPacket(VECTOR_BROKER_CLIENT_ADD, entry) + kBrokerNull}), 1u);
+}
+
+TEST_F(TestMsgBufMalformed, RejectsClientEntryLongerThanItsList)
+{
+  const Bytes entry = Pdu(46, {0, 0, 0, kClientProtocolRPT}) + Bytes(26);
+  EXPECT_EQ(CountMessages(buf_, {BrokerPacket(VECTOR_BROKER_CLIENT_ADD, entry) + kBrokerNull}), 1u);
+}
+
+TEST_F(TestMsgBufMalformed, RejectsClientEntryLongerThanTheRestOfItsList)
+{
+  const Bytes entries =
+      Pdu(46, {0, 0, 0, kClientProtocolRPT}) + Bytes(39) + Pdu(46, {0, 0, 0, kClientProtocolRPT}) + Bytes(26);
+  EXPECT_EQ(CountMessages(buf_, {BrokerPacket(VECTOR_BROKER_CLIENT_ADD, entries) + kBrokerNull}), 1u);
+}
+
+TEST_F(TestMsgBufMalformed, RejectsClientEntryLongerThanItsConnectMessage)
+{
+  const Bytes entry = Pdu(1000, {0, 0, 0, kClientProtocolRPT}) + Bytes(39);
+  const Bytes connect = Bytes(CLIENT_CONNECT_COMMON_FIELD_SIZE) + entry;
+  EXPECT_EQ(CountMessages(buf_, {BrokerPacket(VECTOR_BROKER_CONNECT, connect) + kBrokerNull}), 1u);
 }
