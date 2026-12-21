@@ -287,3 +287,103 @@ TEST_F(TestMsgBufReceiving, AvoidsReceiveIfBufferAlreadyFull)
   EXPECT_EQ(buf_.cur_data_size, kRecvBufMaxSize);
   EXPECT_EQ(etcpal_recv_fake.call_count, 0u);
 }
+
+// Helpers to build messages by hand, for lengths that no valid message has.
+using Bytes = std::vector<uint8_t>;
+
+static Bytes operator+(Bytes left, const Bytes& right)
+{
+  left.insert(left.end(), right.begin(), right.end());
+  return left;
+}
+
+// The start of a PDU: flags, a length that need not be right, and what follows it.
+static Bytes Pdu(size_t length, const Bytes& contents)
+{
+  return Bytes{static_cast<uint8_t>(0xf0 | (length >> 16)), static_cast<uint8_t>(length >> 8),
+               static_cast<uint8_t>(length)} +
+         contents;
+}
+
+// A TCP preamble and a root layer PDU around contents.
+static Bytes Packet(uint8_t root_vector, const Bytes& contents)
+{
+  const size_t      length = 23 + contents.size();
+  const std::string id("ASC-E1.17\0\0\0\0\0", 14);  // With the upper half of the length
+  return Bytes(id.begin(), id.end()) + Bytes{static_cast<uint8_t>(length >> 8), static_cast<uint8_t>(length)} +
+         Pdu(length, Bytes{0, 0, 0, root_vector} + Bytes(16)) + contents;
+}
+
+// An RPT PDU: the 28-byte header holds the vector, the UIDs, endpoints and sequence number.
+static Bytes RptPacket(uint8_t rpt_vector, const Bytes& contents)
+{
+  return Packet(ACN_VECTOR_ROOT_RPT, Pdu(28 + contents.size(), Bytes{0, 0, 0, rpt_vector} + Bytes(21)) + contents);
+}
+
+static Bytes BrokerPacket(uint8_t broker_vector, const Bytes& contents)
+{
+  return Packet(ACN_VECTOR_ROOT_BROKER, Pdu(5 + contents.size(), Bytes{0, broker_vector}) + contents);
+}
+
+// Parses chunks as they arrive. Returns how many messages come out.
+static size_t CountMessages(RCMsgBuf& buf, const std::vector<Bytes>& chunks)
+{
+  size_t count = 0;
+  for (const Bytes& chunk : chunks)
+  {
+    std::memcpy(&buf.buf[buf.cur_data_size], chunk.data(), chunk.size());
+    buf.cur_data_size += chunk.size();
+    while (rc_msg_buf_parse_data(&buf) == kEtcPalErrOk)
+    {
+      ++count;
+      rc_free_message_resources(&buf.msg);
+    }
+  }
+  return count;
+}
+
+class TestMsgBufMalformed : public testing::Test
+{
+protected:
+  TestMsgBufMalformed() { rc_msg_buf_init(&buf_); }
+
+  // A valid message, to see that the parser finds the message after a malformed one.
+  const Bytes kBrokerNull = BrokerPacket(VECTOR_BROKER_NULL, {});
+
+  RCMsgBuf buf_{};
+};
+
+#if RDMNET_DYNAMIC_MEM
+TEST_F(TestMsgBufMalformed, FreesTheCommandsOfARejectedRdmList)
+{
+  // The second RDM Command PDU is too long.
+  const Bytes commands = Pdu(29, Bytes(26)) + Pdu(0xfff, Bytes(26));
+  const Bytes list = Pdu(7 + commands.size(), {0, 0, 0, VECTOR_NOTIFICATION_RDM_CMD}) + commands;
+  EXPECT_EQ(CountMessages(buf_, {RptPacket(VECTOR_RPT_NOTIFICATION, list)}), 0u);
+  EXPECT_EQ(RPT_GET_RDM_BUF_LIST(RDMNET_GET_RPT_MSG(&buf_.msg))->rdm_buffers, nullptr);
+}
+
+TEST_F(TestMsgBufMalformed, FreesTheEntriesOfARejectedClientList)
+{
+  // The second Client Entry has another protocol.
+  const Bytes entries =
+      Pdu(46, {0, 0, 0, kClientProtocolRPT}) + Bytes(39) + Pdu(46, {0, 0, 0, kClientProtocolEPT}) + Bytes(39);
+  EXPECT_EQ(CountMessages(buf_, {BrokerPacket(VECTOR_BROKER_CLIENT_ADD, entries)}), 0u);
+  BrokerClientList* list = BROKER_GET_CLIENT_LIST(RDMNET_GET_BROKER_MSG(&buf_.msg));
+  EXPECT_EQ(BROKER_GET_RPT_CLIENT_LIST(list)->client_entries, nullptr);
+}
+#endif
+
+// Nothing is freed twice when a rejected message follows a valid one.
+TEST_F(TestMsgBufMalformed, RejectsAMessageAfterAValidOne)
+{
+  const Bytes entry = Pdu(46, {0, 0, 0, kClientProtocolRPT}) + Bytes(39);
+  const Bytes command = Pdu(29, Bytes(26));
+  const Bytes list = Pdu(36, {0, 0, 0, VECTOR_NOTIFICATION_RDM_CMD}) + command;
+  const Bytes bad_broker_pdu = Packet(ACN_VECTOR_ROOT_BROKER, Bytes(5));
+  const Bytes bad_status = RptPacket(VECTOR_RPT_STATUS, Pdu(6, {0, 0}) + Bytes(1));
+  const Bytes ept_list = BrokerPacket(VECTOR_BROKER_CLIENT_ADD, Pdu(46, {0, 0, 0, kClientProtocolEPT}) + Bytes(39));
+  EXPECT_EQ(CountMessages(buf_, {bad_broker_pdu, BrokerPacket(VECTOR_BROKER_CLIENT_ADD, entry), bad_broker_pdu,
+                                 RptPacket(VECTOR_RPT_NOTIFICATION, list), bad_status, bad_broker_pdu, ept_list}),
+            2u);
+}

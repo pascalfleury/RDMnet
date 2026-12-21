@@ -93,7 +93,7 @@ void free_broker_message(BrokerMessage* bmsg)
 
         RdmnetEptClientEntry* ept_entry_list = ept_client_list->client_entries;
         size_t                ept_entry_list_size = ept_client_list->num_client_entries;
-        if (!RDMNET_ASSERT_VERIFY(ept_entry_list))
+        if (!ept_entry_list)
           return;
 
         for (RdmnetEptClientEntry* ept_entry = ept_entry_list; ept_entry < ept_entry_list + ept_entry_list_size;
@@ -114,6 +114,7 @@ void free_broker_message(BrokerMessage* bmsg)
 
         if (rpt_client_list->client_entries)
           free(rpt_client_list->client_entries);
+        rpt_client_list->client_entries = NULL;
       }
 #endif
       break;
@@ -126,6 +127,7 @@ void free_broker_message(BrokerMessage* bmsg)
 
       if (req_list->requests)
         free(req_list->requests);
+      req_list->requests = NULL;
     }
     break;
     case VECTOR_BROKER_ASSIGNED_DYNAMIC_UIDS: {
@@ -135,6 +137,7 @@ void free_broker_message(BrokerMessage* bmsg)
 
       if (assignment_list->mappings)
         free(assignment_list->mappings);
+      assignment_list->mappings = NULL;
     }
     break;
     case VECTOR_BROKER_FETCH_DYNAMIC_UID_LIST: {
@@ -144,6 +147,7 @@ void free_broker_message(BrokerMessage* bmsg)
 
       if (fetch_list->uids)
         free(fetch_list->uids);
+      fetch_list->uids = NULL;
     }
     break;
 #endif
@@ -168,6 +172,7 @@ void free_rpt_message(RptMessage* rmsg)
 
       if (buf_list->rdm_buffers)
         free(buf_list->rdm_buffers);
+      buf_list->rdm_buffers = NULL;
     }
     break;
     case VECTOR_RPT_STATUS: {

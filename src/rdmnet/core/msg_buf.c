@@ -132,6 +132,7 @@ void rc_msg_buf_init(RCMsgBuf* msg_buf)
 
   msg_buf->cur_data_size = 0;
   msg_buf->have_preamble = false;
+  msg_buf->msg.vector = 0;
 }
 
 etcpal_error_t rc_msg_buf_recv(RCMsgBuf* msg_buf, etcpal_socket_t socket)
@@ -216,6 +217,9 @@ etcpal_error_t rc_msg_buf_parse_data(RCMsgBuf* msg_buf)
           res = kEtcPalErrNoData;
           break;
       }
+
+      if (res == kEtcPalErrProtocol)
+        rc_free_message_resources(&msg_buf->msg);
     }
 
     if (consumed > 0)
@@ -239,6 +243,8 @@ void initialize_rdmnet_message(RlpState* rlpstate, RdmnetMessage* msg, size_t pd
 {
   if (!RDMNET_ASSERT_VERIFY(rlpstate) || !RDMNET_ASSERT_VERIFY(msg))
     return;
+
+  memset(&msg->data, 0, sizeof(msg->data));
 
   switch (msg->vector)
   {
@@ -1628,6 +1634,7 @@ size_t parse_rpt_status(RptStatusState*    rsstate,
       {
         cur_ptr += 3;
         smsg->status_code = (rpt_status_code_t)etcpal_unpack_u16b(cur_ptr);
+        smsg->status_string = NULL;
         cur_ptr += 2;
         bytes_parsed += RPT_STATUS_HEADER_SIZE;
         rsstate->block.size_parsed += RPT_STATUS_HEADER_SIZE;
