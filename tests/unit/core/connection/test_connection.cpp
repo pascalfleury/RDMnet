@@ -376,6 +376,21 @@ TEST_F(TestConnectionAlreadyConnected, MsgBufResetOnDisconnect)
   EXPECT_EQ(rc_msg_buf_init_fake.arg0_val, &conn_.recv_buf);
 }
 
+// The message could be partly received, with memory allocated for it.
+TEST_F(TestConnectionAlreadyConnected, FreesCurrentMessageOnDisconnect)
+{
+  RESET_FAKE(rc_free_message_resources);
+
+  EtcPalPollEvent event;
+  event.socket = kFakeSocket;
+  event.events = ETCPAL_POLL_ERR;
+  event.err = kEtcPalErrConnReset;
+  conn_poll_info.callback(&event, conn_poll_info.data);
+
+  EXPECT_EQ(rc_free_message_resources_fake.call_count, 1u);
+  EXPECT_EQ(rc_free_message_resources_fake.arg0_val, &conn_.recv_buf.msg);
+}
+
 TEST_F(TestConnectionAlreadyConnected, ProcessesMultipleMessagesInOneReceive)
 {
   static constexpr unsigned int kNumSuccessfulReceives = 1u;

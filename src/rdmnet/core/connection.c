@@ -518,12 +518,9 @@ void cleanup_connection_resources(RCConnection* conn)
     conn->sock = ETCPAL_SOCKET_INVALID;
   }
 
-  if (conn->retry_current_message)
-  {
-    // In order to be available for a retry later, the current message's resources haven't been freed yet. The retry
-    // won't happen now, so free the resources.
-    rc_free_message_resources(&conn->recv_buf.msg);
-  }
+  // The current message may be waiting for a retry, or for the rest of its data. Neither will happen now, so free the
+  // resources.
+  rc_free_message_resources(&conn->recv_buf.msg);
 }
 
 void socket_activity_callback(const EtcPalPollEvent* event, RCPolledSocketOpaqueData data)
