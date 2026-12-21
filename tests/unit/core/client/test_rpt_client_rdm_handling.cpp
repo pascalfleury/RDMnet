@@ -170,6 +170,20 @@ TEST_F(TestRptClientRdmHandling, AcksSetTcpCommsStatus)
   EXPECT_EQ(rc_rpt_send_notification_fake.call_count, 1u);
 }
 
+// A SET without data has no scope to set: it gets a NACK.
+TEST_F(TestRptClientRdmHandling, NacksSetTcpCommsStatusWithoutData)
+{
+  auto test_cmd = TestRdmCommand::Set(client_, E133_TCP_COMMS_STATUS, nullptr, 0);
+
+  last_conn->callbacks.message_received(last_conn, &test_cmd.msg);
+
+  EXPECT_EQ(rc_client_rpt_msg_received_fake.call_count, 0u);
+  ASSERT_EQ(rc_rpt_send_notification_fake.call_count, 1u);
+  ASSERT_FALSE(last_sent_buf_list.empty());
+  const RdmBuffer& resp = last_sent_buf_list.back();
+  EXPECT_EQ(resp.data[RDM_OFFSET_PORTID_RESPTYPE], kRdmResponseTypeNackReason);
+}
+
 // For use by the AppendToSupportedParams tests
 
 // clang-format off

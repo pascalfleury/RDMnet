@@ -1697,9 +1697,6 @@ void handle_tcp_comms_status(RCClient* client, const RdmnetRdmCommand* cmd, Rdmn
   }
   else if (cmd_header->command_class == kRdmCCSetCommand)
   {
-    if (!RDMNET_ASSERT_VERIFY(cmd->data))
-      return;
-
     if (cmd->data_len != E133_SCOPE_STRING_PADDED_LENGTH || cmd->data[E133_SCOPE_STRING_PADDED_LENGTH - 1] != 0)
     {
       RDMNET_SYNC_SEND_RDM_NACK(resp, kRdmNRFormatError);
