@@ -1428,7 +1428,7 @@ bool parse_rpt_notification(const RCClientScope* scope, const RptMessage* rmsg, 
       break;
   }
 
-  if (good_parse)
+  if (good_parse && !first_msg)
   {
     // Fill in the rest of the info
     resp->rdmnet_source_uid = rmsg->header.source_uid;

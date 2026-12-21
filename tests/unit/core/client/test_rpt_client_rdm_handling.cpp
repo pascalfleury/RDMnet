@@ -474,6 +474,19 @@ TEST_F(TestRptClientRdmHandling, ParsesNotificationWithoutCommand)
   EXPECT_EQ(rc_client_rpt_msg_received_fake.call_count, 1u);
 }
 
+// A notification has to hold a response; the command alone is not one.
+TEST_F(TestRptClientRdmHandling, DropsNotificationWithOnlyTheCommand)
+{
+  static constexpr char kDeviceLabel[] = "Test Device";
+
+  auto test_resp = TestRdmResponse::GetResponse(
+      client_, E120_DEVICE_LABEL, reinterpret_cast<const uint8_t*>(kDeviceLabel), sizeof(kDeviceLabel) - 1);
+  RPT_GET_RDM_BUF_LIST(RDMNET_GET_RPT_MSG(&test_resp.msg))->num_rdm_buffers = 1;
+
+  last_conn->callbacks.message_received(last_conn, &test_resp.msg);
+  EXPECT_EQ(rc_client_rpt_msg_received_fake.call_count, 0u);
+}
+
 TEST_F(TestRptClientRdmHandling, ParsesOverflowNotificationWithCommand)
 {
   // clang-format off
