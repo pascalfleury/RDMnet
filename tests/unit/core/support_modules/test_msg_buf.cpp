@@ -362,3 +362,13 @@ TEST_F(TestMsgBufMalformed, SkipsRejectedRdmListArrivingInPieces)
   const Bytes rest(packet.end() - 5, packet.end());
   EXPECT_EQ(CountMessages(buf_, {first, rest + Bytes{0, VECTOR_NOTIFICATION_RDM_CMD} + kBrokerNull}), 1u);
 }
+
+TEST_F(TestMsgBufMalformed, SkipsRptStatusWithLongStringArrivingInPieces)
+{
+  const Bytes string(RPT_STATUS_STRING_MAXLEN + 1, 'x');
+  const Bytes packet =
+      RptPacket(VECTOR_RPT_STATUS, Pdu(5 + string.size(), {0, VECTOR_RPT_STATUS_RDM_TIMEOUT}) + string);
+  const Bytes first(packet.begin(), packet.end() - 10);
+  const Bytes rest(packet.end() - 10, packet.end());
+  EXPECT_EQ(CountMessages(buf_, {first, rest, kBrokerNull}), 1u);
+}

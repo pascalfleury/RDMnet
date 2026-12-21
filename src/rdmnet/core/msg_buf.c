@@ -1651,7 +1651,7 @@ size_t parse_rpt_status(RptStatusState*    rsstate,
       RDMNET_LOG_WARNING("Protocol error encountered while parsing RPT Status PDU header.");
     }
   }
-  if (rsstate->block.parsed_header)
+  if (rsstate->block.parsed_header && !rsstate->block.consuming_bad_block)
   {
     size_t remaining_len = data_len - bytes_parsed;
     switch (smsg->status_code)
