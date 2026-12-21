@@ -1530,7 +1530,8 @@ size_t parse_rdm_list(RdmListState*      rlstate,
           const uint8_t* cur_ptr = &data[bytes_parsed];
           size_t         rdm_cmd_pdu_len = ACN_PDU_LENGTH(cur_ptr);
 
-          if (rdm_cmd_pdu_len > rlstate->block.block_size || rdm_cmd_pdu_len > RDM_CMD_PDU_MAX_SIZE)
+          if (rdm_cmd_pdu_len > rlstate->block.block_size - rlstate->block.size_parsed ||
+              rdm_cmd_pdu_len < RDM_CMD_PDU_MIN_SIZE || rdm_cmd_pdu_len > RDM_CMD_PDU_MAX_SIZE)
           {
             bytes_parsed += consume_bad_block(&rlstate->block, remaining_len, &res);
           }
