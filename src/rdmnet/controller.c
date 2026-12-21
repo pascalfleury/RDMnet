@@ -1406,7 +1406,8 @@ void handle_generic_label_query(char*                   label,
   else if (rdm_header->command_class == kRdmCCSetCommand)
   {
     // Whether the label is settable is handled before this function is called.
-    label[data_len] = '\0';
+    if (data_len < CONTROLLER_RDM_LABEL_BUF_LENGTH)
+      label[data_len] = '\0';
     if ((data_len > 0) && RDMNET_ASSERT_VERIFY(data))
     {
       if (data_len < CONTROLLER_RDM_LABEL_BUF_LENGTH)
