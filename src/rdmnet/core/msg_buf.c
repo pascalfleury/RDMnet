@@ -318,7 +318,7 @@ size_t parse_rlp_block(RlpState*          rlpstate,
     if (parse_err)
     {
       // Parse error in the root layer header. We cannot keep parsing this block.
-      bytes_parsed += consume_bad_block(&rlpstate->block, data_len, &res);
+      bytes_parsed += consume_bad_block(&rlpstate->block, data_len - bytes_parsed, &res);
       RDMNET_LOG_WARNING("Protocol error encountered while parsing Root Layer PDU header.");
     }
   }

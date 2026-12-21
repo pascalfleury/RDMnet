@@ -382,3 +382,12 @@ TEST_F(TestMsgBufMalformed, SkipsMixedClientListArrivingInPieces)
   const Bytes rest(packet.end() - 10, packet.end());
   EXPECT_EQ(CountMessages(buf_, {first, rest, kBrokerNull}), 1u);
 }
+
+TEST_F(TestMsgBufMalformed, SkipsRootPduLongerThanItsPacketArrivingInPieces)
+{
+  Bytes packet = Packet(ACN_VECTOR_ROOT_BROKER, Bytes(17));
+  packet[ACN_TCP_PREAMBLE_SIZE + 2] += 1;  // The length of the root layer PDU
+  const Bytes first(packet.begin(), packet.end() - 10);
+  const Bytes rest(packet.end() - 10, packet.end());
+  EXPECT_EQ(CountMessages(buf_, {first, rest, kBrokerNull}), 1u);
+}
