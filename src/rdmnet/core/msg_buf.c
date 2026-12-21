@@ -1491,8 +1491,12 @@ size_t parse_rdm_list(RdmListState*      rlstate,
   rc_parse_result_t res = kRCParseResNoData;
   size_t            bytes_parsed = 0;
 
-  if (!rlstate->parsed_request_notif_header && (data_len >= REQUEST_NOTIF_PDU_HEADER_SIZE) &&
-      RDMNET_ASSERT_VERIFY(data))
+  if (!rlstate->parsed_request_notif_header && rlstate->block.consuming_bad_block)
+  {
+    bytes_parsed += consume_bad_block(&rlstate->block, data_len, &res);
+  }
+  else if (!rlstate->parsed_request_notif_header && (data_len >= REQUEST_NOTIF_PDU_HEADER_SIZE) &&
+           RDMNET_ASSERT_VERIFY(data))
   {
     const uint8_t* cur_ptr = data;
     size_t         pdu_len = ACN_PDU_LENGTH(cur_ptr);

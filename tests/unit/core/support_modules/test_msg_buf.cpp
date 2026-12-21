@@ -287,3 +287,78 @@ TEST_F(TestMsgBufReceiving, AvoidsReceiveIfBufferAlreadyFull)
   EXPECT_EQ(buf_.cur_data_size, kRecvBufMaxSize);
   EXPECT_EQ(etcpal_recv_fake.call_count, 0u);
 }
+
+// Helpers to build messages by hand, for lengths that no valid message has.
+using Bytes = std::vector<uint8_t>;
+
+static Bytes operator+(Bytes left, const Bytes& right)
+{
+  left.insert(left.end(), right.begin(), right.end());
+  return left;
+}
+
+// The start of a PDU: flags, a length that need not be right, and what follows it.
+static Bytes Pdu(size_t length, const Bytes& contents)
+{
+  return Bytes{static_cast<uint8_t>(0xf0 | (length >> 16)), static_cast<uint8_t>(length >> 8),
+               static_cast<uint8_t>(length)} +
+         contents;
+}
+
+// A TCP preamble and a root layer PDU around contents.
+static Bytes Packet(uint8_t root_vector, const Bytes& contents)
+{
+  const size_t      length = 23 + contents.size();
+  const std::string id("ASC-E1.17\0\0\0\0\0", 14);  // With the upper half of the length
+  return Bytes(id.begin(), id.end()) + Bytes{static_cast<uint8_t>(length >> 8), static_cast<uint8_t>(length)} +
+         Pdu(length, Bytes{0, 0, 0, root_vector} + Bytes(16)) + contents;
+}
+
+// An RPT PDU: the 28-byte header holds the vector, the UIDs, endpoints and sequence number.
+static Bytes RptPacket(uint8_t rpt_vector, const Bytes& contents)
+{
+  return Packet(ACN_VECTOR_ROOT_RPT, Pdu(28 + contents.size(), Bytes{0, 0, 0, rpt_vector} + Bytes(21)) + contents);
+}
+
+static Bytes BrokerPacket(uint8_t broker_vector, const Bytes& contents)
+{
+  return Packet(ACN_VECTOR_ROOT_BROKER, Pdu(5 + contents.size(), Bytes{0, broker_vector}) + contents);
+}
+
+// Parses chunks as they arrive. Returns how many messages come out.
+static size_t CountMessages(RCMsgBuf& buf, const std::vector<Bytes>& chunks)
+{
+  size_t count = 0;
+  for (const Bytes& chunk : chunks)
+  {
+    std::memcpy(&buf.buf[buf.cur_data_size], chunk.data(), chunk.size());
+    buf.cur_data_size += chunk.size();
+    while (rc_msg_buf_parse_data(&buf) == kEtcPalErrOk)
+    {
+      ++count;
+      rc_free_message_resources(&buf.msg);
+    }
+  }
+  return count;
+}
+
+class TestMsgBufMalformed : public testing::Test
+{
+protected:
+  TestMsgBufMalformed() { rc_msg_buf_init(&buf_); }
+
+  // A valid message, to see that the parser finds the message after a malformed one.
+  const Bytes kBrokerNull = BrokerPacket(VECTOR_BROKER_NULL, {});
+
+  RCMsgBuf buf_{};
+};
+
+TEST_F(TestMsgBufMalformed, SkipsRejectedRdmListArrivingInPieces)
+{
+  // The list has 50 bytes, but says 8. Its last 5 bytes, and 2 bytes after it, look like the header of a valid list.
+  const Bytes list = Pdu(8, {0, 0, 0, VECTOR_NOTIFICATION_RDM_CMD}) + Bytes(38) + Pdu(50, {0, 0});
+  const Bytes packet = RptPacket(VECTOR_RPT_NOTIFICATION, list);
+  const Bytes first(packet.begin(), packet.end() - 5);
+  const Bytes rest(packet.end() - 5, packet.end());
+  EXPECT_EQ(CountMessages(buf_, {first, rest + Bytes{0, VECTOR_NOTIFICATION_RDM_CMD} + kBrokerNull}), 1u);
+}
